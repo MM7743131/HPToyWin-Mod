@@ -54,6 +54,7 @@ PowerDAC V2.1 runs internal DSP at **96 kHz** with up to **7 PEQ bands**.
 
 ## Changelog Highlights / 更新履歴の要点
 
+* **v1.1.2**: Fixed .tpr preset export/import compatibility with the official Android app (Low/High Shelf filters are exported in TEXT mode—do not switch them to GUI on Android; auto-restored on Windows, while unrecognized custom coefficients are locked as User Biquad (Read-Only)), and removed the redundant Off filter dropdown option.
 * **v1.1.1**: Replaced the connection mismatch prompt with automatic preset & master volume sync (PC app as single source of truth); instant graph updates and minor UI fixes.
 * **v1.1.0**: Added Auto-Mute, independent PEQ Bypass, Low/High Shelf (LSC/HSC) filters, AutoEQ/Squiglink import, live FR preview, and initial BLE discovery improvements.
 * **v1.0.0**: Fixed Windows 11 BLE stability (`E_INVALIDARG` / GATT leaks / timeouts), `.tpr` volume restore overflow (`sbyte.Parse`), PEQ Bypass state sync, `NaN` guards, `Shift` + 1 dB volume step, and English connection logs.
