@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Globalization;
 using HPToy.Core.Ble;
 using HPToy.Core.Device;
@@ -175,13 +175,6 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
         bool isShelf = _params.TypeValue == BiquadParam.Type.BIQUAD_LOWSHELF ||
                        _params.TypeValue == BiquadParam.Type.BIQUAD_HIGHSHELF;
         xmlData.AddXmlElement("Type", isShelf ? BiquadParam.Type.BIQUAD_USER : _params.TypeValue);
-        if (isShelf)
-        {
-            xmlData.AddXmlElement("SubType", _params.TypeValue);
-            xmlData.AddXmlElement("Freq", _params.GetFreq());
-            xmlData.AddXmlElement("QFac", _params.GetQFac());
-            xmlData.AddXmlElement("DbVolume", _params.GetDbVolume());
-        }
         xmlData.AddXmlElement("MaxFreq", _params.MaxFreq);
         xmlData.AddXmlElement("MinFreq", _params.MinFreq);
         xmlData.AddXmlElement("MaxQ", _params.MaxQ);
@@ -193,7 +186,6 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
         xmlData.AddXmlElement("B2", _params.GetB2());
         xmlData.AddXmlElement("A1", _params.GetA1());
         xmlData.AddXmlElement("A2", _params.GetA2());
-        xmlData.AddXmlElement("Enabled", _enabled);   // ★ この1行だけを戻す
 
         var biquadXmlData = new XmlData();
         var attrib = new Dictionary<string, string>
@@ -342,7 +334,20 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
         }
         else
         {
+            if (_params.GetTypeValue() == BiquadParam.Type.BIQUAD_USER && _params.GetOrderValue() == BiquadParam.Order.BIQUAD_ORDER_2)
+            {
+                double denDc = 1.0 - a1 - a2;
+                double denNyq = 1.0 + a1 - a2;
+                double dcGain = Math.Abs(denDc) > 1e-6 ? (b0 + b1 + b2) / denDc : 1.0;
+                double nyqGain = Math.Abs(denNyq) > 1e-6 ? (b0 - b1 + b2) / denNyq : 1.0;
+
+                if (Math.Abs(nyqGain - 1.0) < 0.03 && Math.Abs(dcGain - 1.0) >= 0.02)
+                    _params.SetTypeValue(BiquadParam.Type.BIQUAD_LOWSHELF);
+                else if (Math.Abs(dcGain - 1.0) < 0.03 && Math.Abs(nyqGain - 1.0) >= 0.02)
+                    _params.SetTypeValue(BiquadParam.Type.BIQUAD_HIGHSHELF);
+            }
             _params.SetCoefs(b0, b1, b2, a1, a2);
+            _params.CheckBorders();
         }
     }
 
@@ -580,6 +585,12 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
                         break;
 
                     case Type.BIQUAD_PARAMETRIC:
+                        if (Math.Abs(b0 - 1.0f) < 1e-5f && Math.Abs(b1) < 1e-5f && Math.Abs(b2) < 1e-5f &&
+                            Math.Abs(a1) < 1e-5f && Math.Abs(a2) < 1e-5f)
+                        {
+                            _dbVolume = 0.0f;
+                            break;
+                        }
                         arg = a1 / (b0 + b2);
                         if (arg > 1.0f || arg < -1.0f) break;
                         w0 = (float)Math.Acos(arg);

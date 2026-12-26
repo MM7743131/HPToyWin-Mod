@@ -165,9 +165,9 @@ public sealed class BassTrebleChannel : ICloneable
         xmlData.AddXmlElement("TrebleFreq", _trebleFreq);
         xmlData.AddXmlElement("TrebleDb", _trebleDb);
         xmlData.AddXmlElement("maxBassDb", _maxBassDb);
-        xmlData.AddXmlElement("minBassDb", _minBassDb);
+        xmlData.AddXmlElement("minBassDb", SignedDb(_minBassDb));
         xmlData.AddXmlElement("maxTrebleDb", _maxTrebleDb);
-        xmlData.AddXmlElement("minTrebleDb", _minTrebleDb);
+        xmlData.AddXmlElement("minTrebleDb", SignedDb(_minTrebleDb));
 
         var bassTrebleXmlData = new XmlData();
         var attrib = new Dictionary<string, string> { ["Channel"] = _channel.ToString(CultureInfo.InvariantCulture) };
