@@ -258,12 +258,23 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
             xmlData.AddXmlData(o.ToXmlData());
         }
 
+        var metaXml = new XmlData();
+        for (int i = 0; i < 7; i++)
+        {
+            var bq = Filters.GetBiquad((byte)i);
+            if (bq != null)
+            {
+                metaXml.AddXmlElement($"B{i}_Enabled", bq.IsEnabled() ? 1 : 0);
+                metaXml.AddXmlElement($"B{i}_Type", bq.GetParams().GetTypeValue());
+            }
+        }
+        xmlData.AddXmlElement("WinMeta", metaXml);
+
         var presetXmlData = new XmlData();
         var attrib = new Dictionary<string, string>
         {
             ["Type"] = "HiFiToy",
-            ["Version"] = "1.0",
-            ["Checksum"] = string.Format(CultureInfo.InvariantCulture, "0x{0:X4}", _checkSum)
+            ["Version"] = "1.0"
         };
         presetXmlData.AddXmlElement("Preset", xmlData, attrib);
         return presetXmlData;
@@ -274,6 +285,7 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
         string? elementName = null;
         var count = 0;
         short? storedChecksum = null;
+        var winMeta = new Dictionary<string, byte>();
 
         do
         {
@@ -297,6 +309,10 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
                     storedChecksum = TryParseChecksumAttribute(
                         xmlParser.GetAttributeValue(null, "Checksum"));
                 }
+                else if (elementName.Equals("WinMeta", StringComparison.Ordinal))
+                {
+                    // Child elements (B0_Enabled, B0_Type, ...) will be visited in subsequent loop iterations
+                }
                 else
                 {
                     var addrStr = xmlParser.GetAttributeValue(null, "Address");
@@ -314,6 +330,16 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
                 }
             }
 
+            if (xmlParser.EventType == XmlImportEventType.Text && elementName != null && xmlParser.Text != null)
+            {
+                if ((elementName.EndsWith("_Enabled", StringComparison.Ordinal) ||
+                     elementName.EndsWith("_Type", StringComparison.Ordinal)) &&
+                    byte.TryParse(xmlParser.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var metaVal))
+                {
+                    winMeta[elementName] = metaVal;
+                }
+            }
+
             if (xmlParser.EventType == XmlImportEventType.EndElement)
             {
                 if (xmlParser.Name.Equals("Preset", StringComparison.Ordinal)) break;
@@ -323,6 +349,28 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
 
         if (count == GetCharacteristics().Count)
         {
+            for (int i = 0; i < 7; i++)
+            {
+                var bq = Filters.GetBiquad((byte)i);
+                if (bq == null) continue;
+                if (winMeta.TryGetValue($"B{i}_Type", out var savedType) &&
+                    (savedType == Biquad.BiquadParam.Type.BIQUAD_LOWSHELF || savedType == Biquad.BiquadParam.Type.BIQUAD_HIGHSHELF))
+                {
+                    var p = bq.GetParams();
+                    float b0 = p.GetB0(), b1 = p.GetB1(), b2 = p.GetB2(), a1 = p.GetA1(), a2 = p.GetA2();
+                    p.SetTypeValue(savedType);
+                    p.SetCoefs(b0, b1, b2, a1, a2);
+                }
+                if (winMeta.TryGetValue($"B{i}_Enabled", out var en))
+                {
+                    bq.SetEnabled(en == 1);
+                }
+                else
+                {
+                    bq.SetEnabled(true);
+                }
+            }
+
             if (storedChecksum.HasValue)
                 SetChecksum(storedChecksum.Value);
             else
