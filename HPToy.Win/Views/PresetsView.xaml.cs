@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using HPToy.Core.Device;
@@ -113,7 +113,7 @@ public partial class PresetsView : UserControl, ILocalizableView
     try
     {
       var preset = HiFiToyPresetManager.Instance.GetPreset(item.Name);
-      File.WriteAllText(dlg.FileName, preset.ToXmlData().ToString());
+      File.WriteAllText(dlg.FileName, preset.ToXmlData().ToString(), new System.Text.UTF8Encoding(false));
     }
     catch (Exception ex)
     {

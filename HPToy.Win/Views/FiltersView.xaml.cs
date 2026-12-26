@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -19,7 +19,6 @@ public partial class FiltersView : UserControl, ILocalizableView
 
     private static (string Label, byte Value)[] GetFilterTypes() => new[]
     {
-        (UiText.FilterOff, BIQUAD_OFF),
         (UiText.FilterHighPass, BIQUAD_HIGHPASS),
         (UiText.FilterLowPass, BIQUAD_LOWPASS),
         (UiText.FilterParametric, BIQUAD_PARAMETRIC),
@@ -63,6 +62,8 @@ public partial class FiltersView : UserControl, ILocalizableView
         if (typeIdx >= 0 && typeIdx < TypeCombo.Items.Count) TypeCombo.SelectedIndex = typeIdx;
 
         _updating = false;
+        if (HPToyAppService.Instance.Device != null)
+            LoadBiquad(HPToyAppService.Instance.Device.GetActivePreset().Filters);
     }
 
     public void Refresh()
@@ -94,24 +95,41 @@ public partial class FiltersView : UserControl, ILocalizableView
             var types = GetFilterTypes();
             EnabledCheck.IsChecked = b.IsEnabled();
 
-            var typeIdx = Array.FindIndex(types, t => t.Value == p.GetTypeValue());
-            if (typeIdx < 0)
-                typeIdx = Array.FindIndex(types, t => t.Value == BIQUAD_OFF);
-            TypeCombo.SelectedIndex = typeIdx;
+            const string readOnlyLabel = "User Biquad (Read-Only)";
+            while (TypeCombo.Items.Count > types.Length)
+                TypeCombo.Items.RemoveAt(TypeCombo.Items.Count - 1);
+
+            bool isReadOnlyUser = p.GetTypeValue() == BIQUAD_USER;
+            if (isReadOnlyUser)
+            {
+                TypeCombo.Items.Add(readOnlyLabel);
+                TypeCombo.SelectedIndex = TypeCombo.Items.Count - 1;
+            }
+            else
+            {
+                var typeIdx = Array.FindIndex(types, t => t.Value == p.GetTypeValue());
+                if (typeIdx < 0)
+                    typeIdx = Array.FindIndex(types, t => t.Value == BIQUAD_PARAMETRIC);
+                TypeCombo.SelectedIndex = typeIdx;
+            }
+
+            FreqSlider.IsEnabled = !isReadOnlyUser;
+            QSlider.IsEnabled = !isReadOnlyUser;
+            DbSlider.IsEnabled = !isReadOnlyUser;
 
             var freq = p.GetFreq();
             FreqSlider.Value = freq;
-            FreqLabel.Text = $"{freq} Hz";
+            FreqLabel.Text = isReadOnlyUser ? "--- Hz" : $"{freq} Hz";
 
             var q = p.GetQFac();
             if (float.IsNaN(q) || float.IsInfinity(q)) q = 1.41f;
             QSlider.Value = q;
-            QLabel.Text = $"{q:F2}";
+            QLabel.Text = isReadOnlyUser ? "---" : $"{q:F2}";
 
             var db = p.GetDbVolume();
             if (float.IsNaN(db) || float.IsInfinity(db)) db = 0.0f;
             DbSlider.Value = db;
-            DbLabel.Text = $"{(Math.Abs(db) < 0.05f ? 0f : db):F1} dB";
+            DbLabel.Text = isReadOnlyUser ? "--- dB" : $"{(Math.Abs(db) < 0.05f ? 0f : db):F1} dB";
             UpdateFreqResponseGraph();
         }
         finally
@@ -152,10 +170,11 @@ public partial class FiltersView : UserControl, ILocalizableView
 
     private async void TypeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_updating || TypeCombo.SelectedIndex < 0) return;
+        var types = GetFilterTypes();
+        if (_updating || TypeCombo.SelectedIndex < 0 || TypeCombo.SelectedIndex >= types.Length) return;
         var b = ActiveBiquad();
         if (b == null) return;
-        b.GetParams().SetTypeValue(GetFilterTypes()[TypeCombo.SelectedIndex].Value);
+        b.GetParams().SetTypeValue(types[TypeCombo.SelectedIndex].Value);
         if (HPToyAppService.Instance.Device.GetActivePreset().Filters.IsPEQEnabled()) await HPToyAppService.Instance.RunWithAutoMuteAsync(() => b.SendToPeripheral(true));
         LoadBiquad(HPToyAppService.Instance.Device.GetActivePreset().Filters);
     }
