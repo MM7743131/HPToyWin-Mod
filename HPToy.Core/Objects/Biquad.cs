@@ -158,7 +158,7 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
 
     public float GetAFR(float freqX)
     {
-        if (!_hiddenGui && _enabled)
+        if (_enabled)
         {
             return _params.GetAFR(freqX);
         }
@@ -363,12 +363,12 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
         private short _freq;
         private float _qFac;
         private float _dbVolume;
-        internal short MaxFreq;
-        internal short MinFreq;
-        internal float MaxQ;
-        internal float MinQ;
-        internal float MaxDbVolume;
-        internal float MinDbVolume;
+        public short MaxFreq;
+        public short MinFreq;
+        public float MaxQ;
+        public float MinQ;
+        public float MaxDbVolume;
+        public float MinDbVolume;
 
         internal byte OrderValue => _order.GetValue();
         internal byte TypeValue => _type.GetValue();
@@ -894,14 +894,14 @@ public sealed class Biquad : IHiFiToyObject, ICloneable
 
         private float GetCommonAFR(float freqX)
         {
-            var w = 2.0 * Math.PI * freqX / Fs;
-            var z1 = Complex.TrigonometricForm(1, w).Reciprocal();
-            var z2 = z1.Mul(z1);
+            double w = 2.0 * Math.PI * freqX / Fs;
+            var z1 = new System.Numerics.Complex(Math.Cos(-w), Math.Sin(-w));
+            var z2 = z1 * z1;
 
-            var num = new Complex(_b0, 0).Add(new Complex(_b1, 0).Mul(z1)).Add(new Complex(_b2, 0).Mul(z2));
-            var denom = new Complex(1, 0).Add(new Complex(-_a1, 0).Mul(z1)).Add(new Complex(-_a2, 0).Mul(z2));
-            var h = num.Div(denom);
-            return (float)h.Mod();
+            var num = new System.Numerics.Complex(_b0, 0) + _b1 * z1 + _b2 * z2;
+            var denom = System.Numerics.Complex.One - _a1 * z1 - _a2 * z2;
+            double mag = denom.Magnitude > 1e-12 ? num.Magnitude / denom.Magnitude : 1e5;
+            return (float)mag;
         }
 
         public float GetAFR(float freqX)

@@ -113,10 +113,13 @@ public partial class FiltersView : UserControl, ILocalizableView
                 TypeCombo.SelectedIndex = typeIdx;
             }
 
-            FreqSlider.IsEnabled = !isReadOnlyUser;
-            QSlider.IsEnabled = !isReadOnlyUser;
-            DbSlider.IsEnabled = !isReadOnlyUser;
-
+            FreqSlider.IsEnabled = !isReadOnlyUser; QSlider.IsEnabled = !isReadOnlyUser; DbSlider.IsEnabled = !isReadOnlyUser;
+            FreqInput.Visibility = Visibility.Collapsed; FreqLabel.Visibility = Visibility.Visible;
+            QInput.Visibility = Visibility.Collapsed; QLabel.Visibility = Visibility.Visible;
+            DbInput.Visibility = Visibility.Collapsed; DbLabel.Visibility = Visibility.Visible;
+            if (p.MaxFreq > p.MinFreq) { FreqSlider.Minimum = p.MinFreq; FreqSlider.Maximum = p.MaxFreq; }
+            if (p.MaxQ > p.MinQ) { QSlider.Minimum = p.MinQ; QSlider.Maximum = p.MaxQ; }
+            if (p.MaxDbVolume > p.MinDbVolume) { DbSlider.Minimum = p.MinDbVolume; DbSlider.Maximum = p.MaxDbVolume; }
             var freq = p.GetFreq();
             FreqSlider.Value = freq;
             FreqLabel.Text = isReadOnlyUser ? "--- Hz" : $"{freq} Hz";
@@ -206,11 +209,29 @@ public partial class FiltersView : UserControl, ILocalizableView
         if (_updating) return;
         var b = ActiveBiquad();
         if (b == null) return;
+        if (_graphZoomed) { _graphZoomed = false; GraphZoomBtn.Content = "Scale: \u00B115dB"; }
         b.GetParams().SetDbVolume((float)DbSlider.Value);
-        var curDb = b.GetParams().GetDbVolume(); DbLabel.Text = $"{(Math.Abs(curDb) < 0.05f ? 0f : curDb):F1} dB";
+        var curDb = b.GetParams().GetDbVolume();
+        DbLabel.Text = $"{(Math.Abs(curDb) < 0.05f ? 0f : curDb):F1} dB";
         UpdateFreqResponseGraph();
         if (HPToyAppService.Instance.Device.GetActivePreset().Filters.IsPEQEnabled()) b.SendToPeripheral(false);
     }
+    private void FreqLabel_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) { if (!FreqSlider.IsEnabled || FreqInput.Visibility == Visibility.Visible) return; var b = ActiveBiquad(); if (b == null) return; FreqInput.Text = b.GetParams().GetFreq().ToString(CultureInfo.InvariantCulture); FreqLabel.Visibility = Visibility.Collapsed; FreqInput.Visibility = Visibility.Visible; FreqInput.Focus(); FreqInput.SelectAll(); e.Handled = true; }
+    private void QLabel_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) { if (!QSlider.IsEnabled || QInput.Visibility == Visibility.Visible) return; var b = ActiveBiquad(); if (b == null) return; QInput.Text = b.GetParams().GetQFac().ToString("F2", CultureInfo.InvariantCulture); QLabel.Visibility = Visibility.Collapsed; QInput.Visibility = Visibility.Visible; QInput.Focus(); QInput.SelectAll(); e.Handled = true; }
+    private void DbLabel_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) { if (!DbSlider.IsEnabled || DbInput.Visibility == Visibility.Visible) return; var b = ActiveBiquad(); if (b == null) return; DbInput.Text = b.GetParams().GetDbVolume().ToString("F1", CultureInfo.InvariantCulture); DbLabel.Visibility = Visibility.Collapsed; DbInput.Visibility = Visibility.Visible; DbInput.Focus(); DbInput.SelectAll(); e.Handled = true; }
+    private void NumericInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter) { if (sender == FreqInput) FreqInput_LostFocus(sender, e); else if (sender == QInput) QInput_LostFocus(sender, e); else if (sender == DbInput) DbInput_LostFocus(sender, e); e.Handled = true; }
+        else if (e.Key == System.Windows.Input.Key.Escape) { FreqInput.Visibility = QInput.Visibility = DbInput.Visibility = Visibility.Collapsed; FreqLabel.Visibility = QLabel.Visibility = DbLabel.Visibility = Visibility.Visible; e.Handled = true; }
+    }
+    private static bool TryParseNumeric(string raw, out double val)
+    {
+        var s = raw.Trim().Replace('－', '-').Replace('−', '-').Replace('ー', '-').Replace('．', '.').Normalize(System.Text.NormalizationForm.FormKC);
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out val);
+    }
+    private void FreqInput_LostFocus(object sender, RoutedEventArgs e) { if (FreqInput.Visibility != Visibility.Visible) return; FreqInput.Visibility = Visibility.Collapsed; FreqLabel.Visibility = Visibility.Visible; var b = ActiveBiquad(); if (b != null && FreqSlider.IsEnabled && TryParseNumeric(FreqInput.Text, out var v)) FreqSlider.Value = Math.Round(Math.Clamp(v, FreqSlider.Minimum, FreqSlider.Maximum)); }
+    private void QInput_LostFocus(object sender, RoutedEventArgs e) { if (QInput.Visibility != Visibility.Visible) return; QInput.Visibility = Visibility.Collapsed; QLabel.Visibility = Visibility.Visible; var b = ActiveBiquad(); if (b != null && QSlider.IsEnabled && TryParseNumeric(QInput.Text, out var v)) QSlider.Value = Math.Clamp(v, QSlider.Minimum, QSlider.Maximum); }
+    private void DbInput_LostFocus(object sender, RoutedEventArgs e) { if (DbInput.Visibility != Visibility.Visible) return; DbInput.Visibility = Visibility.Collapsed; DbLabel.Visibility = Visibility.Visible; var b = ActiveBiquad(); if (b != null && DbSlider.IsEnabled && TryParseNumeric(DbInput.Text, out var v)) DbSlider.Value = Math.Clamp(v, DbSlider.Minimum, DbSlider.Maximum); }
 
     private void AddLp_Click(object sender, RoutedEventArgs e)
     {
@@ -405,7 +426,7 @@ public partial class FiltersView : UserControl, ILocalizableView
     private void GraphZoom_Click(object sender, RoutedEventArgs e)
     {
         _graphZoomed = !_graphZoomed;
-        GraphZoomBtn.Content = _graphZoomed ? "Scale: Auto" : "Scale: ±15dB";
+        GraphZoomBtn.Content = _graphZoomed ? "Scale: Auto" : "Scale: \u00B115dB";
         UpdateFreqResponseGraph();
     }
 
