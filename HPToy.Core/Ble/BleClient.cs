@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -6,6 +6,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using HPToy.Core.Objects;
 using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
 using HPToy.Core.Device;
@@ -444,6 +445,7 @@ public sealed class BleClient : IBleTransport
         if (device == null)
             throw new InvalidOperationException("Unable to open Bluetooth device handle (device may be powered off or out of range).");
 
+        _connectedDeviceId = device.DeviceId;
         _device = device;
         _device.ConnectionStatusChanged += OnConnectionStatusChanged;
 
@@ -506,6 +508,7 @@ public sealed class BleClient : IBleTransport
         if (device == null)
             throw new InvalidOperationException("Unable to open Bluetooth device handle (device may be powered off or out of range).");
 
+        _connectedDeviceId = device.DeviceId;
         _device = device;
         _device.ConnectionStatusChanged += OnConnectionStatusChanged;
 
@@ -730,20 +733,21 @@ public sealed class BleClient : IBleTransport
         return device;
     }
 */
-    private static async Task<BluetoothLEDevice?> OpenDeviceAsync(
+    private async Task<BluetoothLEDevice?> OpenDeviceAsync(
         ulong bluetoothAddress,
         string? deviceId,
         CancellationToken cancellationToken)
     {
         BluetoothLEDevice? device = null;
 
+        // Step 1: 既存のアドレスまたはキャッシュIDから高速オープンを試行
         if (bluetoothAddress != 0)
         {
             try
             {
                 device = await BleAsync.WithTimeout(
                     BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress),
-                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(4),
                     "Open device");
             }
             catch (ArgumentException)
@@ -758,7 +762,7 @@ public sealed class BleClient : IBleTransport
             {
                 device = await BleAsync.WithTimeout(
                     BluetoothLEDevice.FromIdAsync(deviceId),
-                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(4),
                     "Open device");
             }
             catch (ArgumentException)
@@ -766,7 +770,176 @@ public sealed class BleClient : IBleTransport
             }
         }
 
-        return device;
+        if (device != null)
+            return device;
+
+        // Step 2: キャッシュで開けない場合、古いハンドル・ID・受信バッファを完全に破棄してリセット
+        _connectedDeviceId = null;
+        _pd.Clear();
+        ClearParamDataHandlers();
+
+        if (bluetoothAddress == 0)
+            return null;
+
+        EmitLog("Cached handle unavailable; scanning for live advertisement...");
+
+        // 生信号待機 → 4段階ハンドルオープンを最大2サイクル実行（2度目接続の手間を完全自動化）
+        for (int cycle = 1; cycle <= 2; cycle++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (cycle > 1)
+                EmitLog("Retrying live advertisement scan (cycle 2/2)...");
+
+            var live = await WaitForLiveDeviceAsync(bluetoothAddress, TimeSpan.FromSeconds(3.5), cancellationToken);
+            if (live.AddrType == null && string.IsNullOrEmpty(live.AepId))
+            {
+                if (cycle == 2)
+                    EmitLog("No live signal received (device may be asleep or out of range).");
+                continue;
+            }
+
+            EmitLog("Live signal detected, opening fresh handle...");
+
+            for (int openTry = 1; openTry <= 3; openTry++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await Task.Delay(openTry == 1 ? 200 : 400, cancellationToken);
+
+                // 2-A: AEP ID が取れていれば最優先でオープン
+                if (!string.IsNullOrEmpty(live.AepId))
+                {
+                    try
+                    {
+                        device = await BleAsync.WithTimeout(
+                            BluetoothLEDevice.FromIdAsync(live.AepId),
+                            TimeSpan.FromSeconds(4),
+                            "Open fresh device by AEP ID");
+                        if (device != null)
+                            return device;
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+                }
+
+                // 2-B: 受信した BluetoothAddressType を明示してオープン
+                if (live.AddrType != null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                {
+                    try
+                    {
+                        device = await BleAsync.WithTimeout(
+                            BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress, live.AddrType.Value),
+                            TimeSpan.FromSeconds(4),
+                            "Open fresh device by address+type");
+                        if (device != null)
+                            return device;
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+                }
+
+                // 2-C: 1引数版でオープン
+                try
+                {
+                    device = await BleAsync.WithTimeout(
+                        BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress),
+                        TimeSpan.FromSeconds(4),
+                        "Open fresh device by address");
+                    if (device != null)
+                        return device;
+                }
+                catch (ArgumentException)
+                {
+                }
+
+                // 2-D: BleScanner と同じ AssociationEndpoint (AEP) 経由で最新 DeviceId を検索してオープン
+                try
+                {
+                    var macStr = FormatMac(bluetoothAddress).ToLowerInvariant();
+                    var aqs = $"(System.Devices.Aep.ProtocolId:=\"{{bb7bb05e-5972-42b5-94fc-76eaa7084d49}}\") AND (System.Devices.Aep.DeviceAddress:=\"{macStr}\")";
+                    var infos = await BleAsync.WithTimeout(
+                        DeviceInformation.FindAllAsync(aqs, null, DeviceInformationKind.AssociationEndpoint),
+                        TimeSpan.FromSeconds(4),
+                        "Find fresh AEP device info");
+                    if (infos != null && infos.Count > 0)
+                    {
+                        device = await BleAsync.WithTimeout(
+                            BluetoothLEDevice.FromIdAsync(infos[0].Id),
+                            TimeSpan.FromSeconds(4),
+                            "Open fresh AEP device by ID");
+                        if (device != null)
+                            return device;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<(BluetoothAddressType? AddrType, string? AepId)> WaitForLiveDeviceAsync(
+        ulong targetAddress,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var tcs = new TaskCompletionSource<(BluetoothAddressType? AddrType, string? AepId)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var watcher = new BluetoothLEAdvertisementWatcher
+        {
+            ScanningMode = BluetoothLEScanningMode.Active
+        };
+
+        void OnReceived(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
+        {
+            if (args.BluetoothAddress == targetAddress)
+            {
+                BluetoothAddressType? addrType = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)
+                    ? args.BluetoothAddressType
+                    : null;
+                tcs.TrySetResult((addrType, null));
+            }
+        }
+
+        var macStr = FormatMac(targetAddress).ToLowerInvariant();
+        var aqs = $"(System.Devices.Aep.ProtocolId:=\"{{bb7bb05e-5972-42b5-94fc-76eaa7084d49}}\") AND (System.Devices.Aep.DeviceAddress:=\"{macStr}\")";
+        var devWatcher = DeviceInformation.CreateWatcher(aqs, null, DeviceInformationKind.AssociationEndpoint);
+
+        void OnAdded(DeviceWatcher sender, DeviceInformation info) => tcs.TrySetResult((null, info.Id));
+        void OnUpdated(DeviceWatcher sender, DeviceInformationUpdate info) => tcs.TrySetResult((null, info.Id));
+
+        watcher.Received += OnReceived;
+        devWatcher.Added += OnAdded;
+        devWatcher.Updated += OnUpdated;
+
+        try
+        {
+            watcher.Start();
+            devWatcher.Start();
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(timeout);
+            using (timeoutCts.Token.Register(() => tcs.TrySetResult((null, null))))
+            {
+                return await tcs.Task;
+            }
+        }
+        catch
+        {
+            return (null, null);
+        }
+        finally
+        {
+            watcher.Received -= OnReceived;
+            devWatcher.Added -= OnAdded;
+            devWatcher.Updated -= OnUpdated;
+            try { watcher.Stop(); } catch { }
+            try { if (devWatcher.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted) devWatcher.Stop(); } catch { }
+        }
     }
 
     private async Task ResolveFffCharacteristicsAsync(
