@@ -54,6 +54,7 @@ PowerDAC V2.1 runs internal DSP at **96 kHz** with up to **7 PEQ bands**.
 
 ## Changelog Highlights / 更新履歴の要点
 
+- **v1.1.5**: Reduced pop/click noise on EQ/preset switching; fixed saving EQ bypass state in presets; prevented `.tpr` preset files from being overwritten outside of explicit SAVE actions.
 - **v1.1.4**: Improved cold-start BLE connection reliability on Windows 11 by discarding stale device handles/IDs on cache miss and running a 2-cycle live advertisement and AssociationEndpoint (AEP) scan before opening a fresh device handle.
 - **v1.1.3**: Fixed frequency response graph rendering for `Biquad 7` and `User Biquad (Read-Only)` filters, synced filter slider bounds to remove dead zones, defaulted graph scale to fixed `±15dB` (auto-resetting on gain adjustments), and added click-to-edit direct numeric input for Frequency, Q, and Gain.
 * **v1.1.2**: Fixed .tpr preset export/import compatibility with the official Android app (Low/High Shelf filters are exported in TEXT mode—do not switch them to GUI on Android; auto-restored on Windows, while unrecognized custom coefficients are locked as User Biquad (Read-Only)), and removed the redundant Off filter dropdown option.

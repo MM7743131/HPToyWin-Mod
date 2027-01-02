@@ -259,6 +259,7 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
         }
 
         var metaXml = new XmlData();
+        metaXml.AddXmlElement("PeqBypass", Filters.IsPEQEnabled() ? 0 : 1);
         for (int i = 0; i < 7; i++)
         {
             var bq = Filters.GetBiquad((byte)i);
@@ -332,7 +333,7 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
 
             if (xmlParser.EventType == XmlImportEventType.Text && elementName != null && xmlParser.Text != null)
             {
-                if ((elementName.EndsWith("_Enabled", StringComparison.Ordinal) ||
+                if ((elementName.Equals("PeqBypass", StringComparison.Ordinal) || elementName.EndsWith("_Enabled", StringComparison.Ordinal) ||
                      elementName.EndsWith("_Type", StringComparison.Ordinal)) &&
                     byte.TryParse(xmlParser.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var metaVal))
                 {
@@ -347,6 +348,10 @@ public sealed class ToyPreset : IHiFiToyObject, ICloneable
             }
         } while (xmlParser.EventType != XmlImportEventType.EndDocument);
 
+        if (count == GetCharacteristics().Count)
+        {
+            Filters.SetPEQEnabled(!(winMeta.TryGetValue("PeqBypass", out var bp) && bp == 1));
+        }
         if (count == GetCharacteristics().Count)
         {
             for (int i = 0; i < 7; i++)

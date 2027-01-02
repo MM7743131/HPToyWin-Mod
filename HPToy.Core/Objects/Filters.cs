@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using HPToy.Core.Device;
 using HPToy.Core.Numbers;
 using HPToy.Core.Tas5558;
@@ -48,6 +48,7 @@ public sealed class Filters : IHiFiToyObject, ICloneable
         if (obj is not Filters filters) return false;
         return _address0 == filters._address0 &&
                _address1 == filters._address1 &&
+               _peqBypass == filters._peqBypass &&
                _biquads.SequenceEqual(filters._biquads);
     }
 
@@ -481,7 +482,17 @@ public sealed class Filters : IHiFiToyObject, ICloneable
         var l = new List<HiFiToyDataBuf>();
         for (var i = 0; i < 7; i++)
         {
-            l.AddRange(_biquads[i].GetDataBufs());
+            if (_peqBypass)
+            {
+                bool saved = _biquads[i].IsEnabled();
+                _biquads[i].SetEnabled(false);
+                l.AddRange(_biquads[i].GetDataBufs());
+                _biquads[i].SetEnabled(saved);
+            }
+            else
+            {
+                l.AddRange(_biquads[i].GetDataBufs());
+            }
         }
         return l;
     }

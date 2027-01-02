@@ -30,6 +30,7 @@ public sealed class BleClient : IBleTransport
 
     /// <summary>Set from the WPF app so BLE events and write callbacks run on the UI thread.</summary>
     public Action<Action>? PostToUi { get; set; }
+    public Func<Action, Task>? AutoMuteSyncExecutor { get; set; }
 
     private static readonly Guid Fff0ServiceId = Guid.Parse("0000fff0-0000-1000-8000-00805f9b34fb");
     private static readonly Guid Fff1Id = Guid.Parse("0000fff1-0000-1000-8000-00805f9b34fb");
@@ -276,6 +277,15 @@ public sealed class BleClient : IBleTransport
             _afterBleIdleActions.Enqueue(action);
             TryRunAfterBleIdle();
         });
+    }
+
+    public async Task WaitUntilBleIdleAsync(int timeoutMs = 3000)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ScheduleAfterBleIdle(() => tcs.TrySetResult(true));
+        var completed = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+        if (completed == tcs.Task)
+            await tcs.Task;
     }
 
     /// <summary>True when no GATT writes are queued or in flight (energy sync completion probe).</summary>
@@ -1813,7 +1823,7 @@ public sealed class BleClient : IBleTransport
                 {
                     EmitLog($"Connected. Device checksum=0x{checksum:X4}, App=0x{checksum:X4}");
                     dev.SetAckDeviceChecksum(checksum);
-                    ScheduleAfterBleIdle(() => dev.GetActivePreset().MasterVolume.SendToPeripheral(false));
+                    ScheduleAfterBleIdle(() => SyncFiltersWithAutoMute(dev));
                 }
                 else
                 {
@@ -1823,7 +1833,7 @@ public sealed class BleClient : IBleTransport
                     if (appChecksum == checksum)
                     {
                         dev.SetAckDeviceChecksum(checksum);
-                        ScheduleAfterBleIdle(() => dev.GetActivePreset().MasterVolume.SendToPeripheral(false));
+                        ScheduleAfterBleIdle(() => SyncFiltersWithAutoMute(dev));
                     }
                     else
                     {
@@ -1835,18 +1845,53 @@ public sealed class BleClient : IBleTransport
         }
     }
 
+    private void SyncFiltersWithAutoMute(HiFiToyDevice dev)
+    {
+        var preset = dev.GetActivePreset();
+        if (AutoMuteSyncExecutor != null)
+        {
+            _ = AutoMuteSyncExecutor(() =>
+            {
+                preset.Filters.SendToPeripheral(true);
+            });
+        }
+        else
+        {
+            preset.Filters.SendToPeripheral(true);
+            preset.MasterVolume.SendToPeripheral(false);
+        }
+    }
+
     private void PushActivePresetToDevice(HiFiToyDevice dev)
     {
-        EmitLog("Writing No processing to DSP...");
-        dev.GetActivePreset().SendToPeripheral(true);
-        ScheduleAfterBleIdle(() =>
+        EmitLog("Writing active preset to DSP...");
+        void WriteAndVerify()
         {
-            QueryDeviceChecksum(cs =>
+            var preset = dev.GetActivePreset();
+            var vol = preset.GetVolume();
+            float savedDb = vol.GetDb();
+            vol.SetDb(Volume.HwMuteDb);
+            preset.SendToPeripheral(true);
+            vol.SetDb(savedDb);
+
+            ScheduleAfterBleIdle(() =>
             {
-                dev.SetAckDeviceChecksum(cs);
-                EmitLog($"No processing applied, checksum=0x{cs:X4}");
+                QueryDeviceChecksum(cs =>
+                {
+                    dev.SetAckDeviceChecksum(cs);
+                    EmitLog($"Active preset applied, checksum=0x{cs:X4}");
+                });
             });
-        });
+        }
+
+        if (AutoMuteSyncExecutor != null)
+        {
+            _ = AutoMuteSyncExecutor(WriteAndVerify);
+        }
+        else
+        {
+            WriteAndVerify();
+        }
     }
 
     private void ReadAmModeThenImportHeader()

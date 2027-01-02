@@ -127,7 +127,7 @@ public sealed class HiFiToyDevice
             _activePreset.SetChecksum(_ackDeviceChecksum);
             try
             {
-                _activePreset.Save(true);
+                // _activePreset.Save(true); // Disabled auto-overwrite
             }
             catch
             {
